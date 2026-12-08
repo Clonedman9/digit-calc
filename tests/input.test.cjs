@@ -69,3 +69,26 @@ test('two fingers on the same number preserve two inputs while suppressing both 
   f.ctx.onKeypadClick(f.event(middle)); f.ctx.onKeypadClick(f.event(middle));
   assert.equal(f.els.answer.value, '55'); assert.equal(f.pending.size, 0);
 });
+
+test('cancelling one of two touches on the same key preserves the other click pairing', () => {
+  for (const clickHasPointerId of [true, false]) {
+    const f = fixture(), key = f.key('5');
+    f.ctx.onKeypadPointer(f.event(key, { pointerId: 21 }));
+    f.ctx.onKeypadPointer(f.event(key, { pointerId: 22 }));
+    f.ctx.onKeypadCancel(f.event(key, { pointerId: 22 }));
+    f.ctx.onKeypadClick(f.event(key, clickHasPointerId ? { pointerId: 21 } : {}));
+    assert.equal(f.els.answer.value, '55');
+    assert.equal(f.pending.size, 0);
+  }
+});
+
+test('an already completed touch cancellation cannot discard another touch on that key', () => {
+  const f = fixture(), key = f.key('5');
+  f.ctx.onKeypadPointer(f.event(key, { pointerId: 21 }));
+  f.ctx.onKeypadPointer(f.event(key, { pointerId: 22 }));
+  f.ctx.onKeypadClick(f.event(key, { pointerId: 22 }));
+  f.ctx.onKeypadCancel(f.event(key, { pointerId: 22 }));
+  f.ctx.onKeypadClick(f.event(key, { pointerId: 21 }));
+  assert.equal(f.els.answer.value, '55');
+  assert.equal(f.pending.size, 0);
+});
