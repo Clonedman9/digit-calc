@@ -62,7 +62,7 @@
     records: [],       // 每题的作答记录，用于数据分析
     i: 0, ok: 0, bad: 0, streak: 0, maxStreak: 0,
     timeTotal: 0, timeCount: 0, fastest: Infinity, wrong: [], log: [], queue: null,
-    reviewBuffer: null, reviewLimit: 2000, nextTimer: null, deadlineTimer: null, hideAt: 0,
+    reviewBuffer: null, reviewLimit: 2000, nextTimer: null, waitingNext: false, deadlineTimer: null, hideAt: 0,
     reviewMode: "all",
     cur: null, locked: true, qid: 0, t0: 0, tick: null, startClock: 0
   };
@@ -291,6 +291,7 @@
     }
     stopTimer();
     clearTimeout(S.hideTimer); clearTimeout(S.nextTimer);
+    S.waitingNext = false;
     S.qid++;
     S.queue = nextQueue;
     S.i = 0; S.ok = 0; S.bad = 0; S.streak = 0; S.maxStreak = 0;
@@ -322,6 +323,9 @@
   }
 
   function nextQuestion(){
+    // Do not expose or time a new question while the learner cannot see it.
+    if(document.hidden){ S.waitingNext = true; return; }
+    S.waitingNext = false;
     var total = currentTotal();
     if(S.queue && S.i >= S.queue.length){ finish(); return; }
     if(!S.queue && total && S.i >= total){ finish(); return; }
@@ -385,7 +389,9 @@
       if(S.tick !== null){ clearInterval(S.tick); S.tick = null; }
       return;
     }
-    if(S.locked || !els.drill.classList.contains("active")) return;
+    if(!els.drill.classList.contains("active")) return;
+    if(S.waitingNext){ nextQuestion(); return; }
+    if(S.locked) return;
     updateTimer();
     if(S.locked) return;
     if(S.hideAt && performance.now() >= S.hideAt && !els.qExpr.classList.contains("hidden")) hideEquation();
@@ -566,6 +572,7 @@
     stopTimer();
     clearTimeout(S.hideTimer); clearTimeout(S.nextTimer);
     S.hideTimer = null; S.nextTimer = null; S.hideAt = 0;
+    S.waitingNext = false;
     flushPersistence();
     S.qid++; // 使旧题的隐藏/换题回调失效
     S.locked = true;
@@ -763,26 +770,38 @@
     if(!key || e.button !== 0) return;
     e.preventDefault();
     pressKey(key.getAttribute("data-k"));
-    var now = performance.now(), pending = pendingPointerClicks.get(key);
-    pendingPointerClicks.set(key, { count: pending && now < pending.until ? pending.count + 1 : 1, until: now + 30000 });
+    var now = performance.now();
+    var pending = (pendingPointerClicks.get(key) || []).filter(function(touch){ return now < touch.until; });
+    pending.push({ pointerId: e.pointerId, until: now + 30000 });
+    pendingPointerClicks.set(key, pending);
   }
 
   function onKeypadClick(e){
     var key = e.target.closest(".key");
     if(!key) return;
-    var pending = pendingPointerClicks.get(key);
+    var now = performance.now();
+    var pending = (pendingPointerClicks.get(key) || []).filter(function(touch){ return now < touch.until; });
     // Native keyboard/assistive-technology clicks have detail=0 and must stay usable.
-    if(e.detail > 0 && pending && pending.count && performance.now() < pending.until){
-      if(--pending.count === 0) pendingPointerClicks.delete(key);
+    // Older browsers emit MouseEvent clicks without a pointerId: consume in arrival order.
+    var index = e.pointerId == null ? 0 : pending.findIndex(function(touch){ return touch.pointerId === e.pointerId; });
+    if(e.detail > 0 && index >= 0 && index < pending.length){
+      pending.splice(index, 1);
+      if(pending.length) pendingPointerClicks.set(key, pending);
+      else pendingPointerClicks.delete(key);
       return;
     }
-    pendingPointerClicks.delete(key);
+    if(e.detail > 0 && pending.length) pendingPointerClicks.set(key, pending);
+    else pendingPointerClicks.delete(key);
     pressKey(key.getAttribute("data-k"));
   }
 
   function onKeypadCancel(e){
     var key = e.target.closest(".key");
-    if(key) pendingPointerClicks.delete(key);
+    var pending = pendingPointerClicks.get(key);
+    if(!pending) return;
+    var index = pending.findIndex(function(touch){ return touch.pointerId === e.pointerId; });
+    if(index >= 0) pending.splice(index, 1);
+    if(!pending.length) pendingPointerClicks.delete(key);
   }
 
   function onDrillKeydown(e){
